@@ -1,3 +1,4 @@
+// Native commerce upgrade: Flutterwave checkout, purchase library and affiliate hub.
 package com.kavora.app
 
 import android.content.Intent
