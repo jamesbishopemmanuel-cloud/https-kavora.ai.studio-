@@ -50,18 +50,40 @@ fun KavoraNativeApp(repo:KavoraRepository) {
     var selectedProduct by remember { mutableStateOf<Product?>(null) }
     var notice by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
+    var remoteConfig by remember { mutableStateOf(MobileAppConfig()) }
     val scope=rememberCoroutineScope()
     fun reload() { scope.launch { loading=true; try { products=repo.products(); user?.let { mine=repo.myProducts(it.uid) } } catch(e:Exception){notice=e.message?:"Could not load data"}; loading=false } }
-    LaunchedEffect(user?.uid) { if(user!=null) reload() }
+    DisposableEffect(user?.uid) {
+        val configListener=repo.observeMobileConfig { remoteConfig=it }
+        val productListener=repo.observeProducts { products=it }
+        val mineListener=user?.uid?.let { uid -> repo.observeMyProducts(uid) { mine=it } }
+        onDispose {
+            configListener.remove()
+            productListener.remove()
+            mineListener?.remove()
+        }
+    }
+    LaunchedEffect(remoteConfig.maintenanceMode) {
+        if(remoteConfig.maintenanceMode) notice="Kavora is temporarily under maintenance. Please try again shortly."
+    }
     MaterialTheme(colorScheme=lightColorScheme(primary=Blue,background=Color(0xFFF5F7FC),surface=Color.White)) {
         if(user==null) LoginScreen(repo,{user=repo.auth.currentUser;tab="Home"},{notice=it})
         else Scaffold(
-            topBar={ TopAppBar(title={Text("Kavora",fontWeight=FontWeight.ExtraBold)},actions={
+            topBar={ TopAppBar(title={Text(remoteConfig.appName,fontWeight=FontWeight.ExtraBold)},actions={
                 IconButton(onClick={reload()}){Icon(Icons.Default.Refresh,"Refresh")}
                 IconButton(onClick={scope.launch { repo.auth.signOut();user=null }}){Icon(Icons.Default.Logout,"Sign out")}
             }) },
             bottomBar={ NavigationBar {
-                listOf("Home" to Icons.Default.Home,"Market" to Icons.Default.Storefront,"Studio" to Icons.Default.AddBox,"Wallet" to Icons.Default.AccountBalanceWallet,"Account" to Icons.Default.Person).forEach { (label,icon) ->
+                val destinations=listOfNotNull(
+                    ("Home" to Icons.Default.Home),
+                    if(remoteConfig.showMarket) ("Market" to Icons.Default.Storefront) else null,
+                    if(remoteConfig.showStudio) ("Studio" to Icons.Default.AddBox) else null,
+                    if(remoteConfig.showWallet) ("Wallet" to Icons.Default.AccountBalanceWallet) else null,
+                    if(remoteConfig.showAffiliates) ("Affiliates" to Icons.Default.Link) else null,
+                    if(remoteConfig.showLibrary) ("Library" to Icons.Default.FolderOpen) else null,
+                    ("Account" to Icons.Default.Person)
+                )
+                destinations.forEach { (label,icon) ->
                     NavigationBarItem(selected=tab==label,onClick={tab=label},icon={Icon(icon,null)},label={Text(label,fontSize=10.sp)})
                 }
             } }
@@ -71,7 +93,16 @@ fun KavoraNativeApp(repo:KavoraRepository) {
                 when(tab) {
                     "Home" -> {
                         Text("Welcome, ${user?.displayName?:user?.email?.substringBefore("@")?:"Creator"}",fontSize=24.sp,fontWeight=FontWeight.Bold)
-                        Text("Your digital storefront. Create, sell, and grow.",color=Muted)
+                        Text(remoteConfig.tagline,color=Muted)
+                        if(remoteConfig.announcement.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Card(colors=CardDefaults.cardColors(containerColor=Color(0xFFEAF1FF))) {
+                                Text(remoteConfig.announcement,Modifier.fillMaxWidth().padding(12.dp),color=Blue,fontWeight=FontWeight.Medium)
+                            }
+                        }
+                        if(remoteConfig.maintenanceMode) {
+                            Text("Some actions may be temporarily unavailable.",color=MaterialTheme.colorScheme.error)
+                        }
                         Spacer(Modifier.height(16.dp))
                         Card(shape=RoundedCornerShape(24.dp),colors=CardDefaults.cardColors(containerColor=Color.Transparent)) {
                             Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF1769E8),Violet))).padding(20.dp)) {
