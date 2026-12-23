@@ -1,10 +1,12 @@
 package com.kavora.app
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -42,6 +45,7 @@ fun KavoraNativeApp(repo:KavoraRepository) {
     var tab by remember { mutableStateOf("Home") }
     var products by remember { mutableStateOf(emptyList<Product>()) }
     var mine by remember { mutableStateOf(emptyList<Product>()) }
+    var selectedProduct by remember { mutableStateOf<Product?>(null) }
     var notice by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     val scope=rememberCoroutineScope()
@@ -79,9 +83,9 @@ fun KavoraNativeApp(repo:KavoraRepository) {
                         Text("Your products: ${mine.size}   ·   Marketplace: ${products.size}",fontWeight=FontWeight.SemiBold)
                         Spacer(Modifier.height(12.dp))
                         Text("Popular products",fontWeight=FontWeight.Bold,fontSize=18.sp)
-                        ProductList(products.take(4))
+                        ProductList(products.take(4),showBuy=true,onBuy={selectedProduct=it})
                     }
-                    "Market" -> { Text("Discover",fontSize=25.sp,fontWeight=FontWeight.Bold); Text("Digital products from Kavora creators.",color=Muted); ProductList(products) }
+                    "Market" -> { Text("Discover",fontSize=25.sp,fontWeight=FontWeight.Bold); Text("Digital products from Kavora creators.",color=Muted); ProductList(products,showBuy=true,onBuy={selectedProduct=it}) }
                     "Studio" -> {
                         var show by remember { mutableStateOf(false) }
                         Row(verticalAlignment=Alignment.CenterVertically) { Text("Creator Studio",Modifier.weight(1f),fontSize=24.sp,fontWeight=FontWeight.Bold); Button(onClick={show=true}){Text("Add product")} }
@@ -92,16 +96,23 @@ fun KavoraNativeApp(repo:KavoraRepository) {
                         }
                     }
                     "Wallet" -> WalletNative(repo,{notice=it})
+                    "Affiliates" -> AffiliateScreen(repo,user!!.uid,user!!.displayName?:user!!.email?.substringBefore("@")?:"Creator",{notice=it})
+                    "Library" -> LibraryScreen(repo,user!!.uid,{notice=it})
                     "Account" -> {
                         Text("Account",fontSize=25.sp,fontWeight=FontWeight.Bold)
                         Text(user?.email?:"",color=Muted)
                         Spacer(Modifier.height(20.dp))
-                        ListItem(headlineContent={Text("Affiliate programme")},supportingContent={Text("Referral links and commission tracking")},leadingContent={Icon(Icons.Default.Link,null)})
-                        ListItem(headlineContent={Text("Purchased library")},supportingContent={Text("Your purchased digital downloads")},leadingContent={Icon(Icons.Default.FolderOpen,null)})
+                        ListItem(headlineContent={Text("Affiliate programme")},supportingContent={Text("Referral links, clicks and commissions")},leadingContent={Icon(Icons.Default.Link,null)},modifier=Modifier.clickable { tab="Affiliates" })
+                        ListItem(headlineContent={Text("Purchased library")},supportingContent={Text("Paid products and downloads")},leadingContent={Icon(Icons.Default.FolderOpen,null)},modifier=Modifier.clickable { tab="Library" })
+                        ListItem(headlineContent={Text("Wallet")},supportingContent={Text("Sales and affiliate earnings")},leadingContent={Icon(Icons.Default.AccountBalanceWallet,null)},modifier=Modifier.clickable { tab="Wallet" })
                         ListItem(headlineContent={Text("Settings")},leadingContent={Icon(Icons.Default.Settings,null)})
                     }
                 }
                 if(notice.isNotBlank()) TextButton(onClick={notice=""}) { Text(notice) }
+            }
+            selectedProduct?.let { p ->
+                CheckoutDialog(p,user!!.displayName?:user!!.email?.substringBefore("@")?:"Customer",
+                    user!!.email?: "",repo,{selectedProduct=null},{notice=it;reload()})
             }
         }
     }
@@ -133,7 +144,7 @@ fun LoginScreen(repo:KavoraRepository,onDone:()->Unit,onError:(String)->Unit) {
 }
 
 @Composable
-fun ProductList(items:List<Product>) {
+fun ProductList(items:List<Product>,showBuy:Boolean=false,onBuy:(Product)->Unit={}) {
     LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(vertical=10.dp)) {
         items(items) { p ->
             Card(shape=RoundedCornerShape(18.dp),modifier=Modifier.fillMaxWidth()) {
@@ -145,10 +156,169 @@ fun ProductList(items:List<Product>) {
                         Text("${p.category} · ${p.sellerStoreName}",fontSize=11.sp,color=Muted)
                         Text("₦${"%,.2f".format(p.priceCents/100.0)}",color=Blue,fontWeight=FontWeight.Bold)
                     }
+                    if(showBuy && p.sellerUid!=KavoraRepository().auth.currentUser?.uid) {
+                        Button(onClick={onBuy(p)},contentPadding=PaddingValues(horizontal=12.dp)){Text("Buy")}
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+fun CheckoutDialog(product:Product,buyerName:String,buyerEmail:String,repo:KavoraRepository,onClose:()->Unit,onMessage:(String)->Unit) {
+    val context=LocalContext.current
+    val scope=rememberCoroutineScope()
+    var affiliate by remember { mutableStateOf("") }
+    var transactionId by remember { mutableStateOf("") }
+    var checkout by remember { mutableStateOf<CheckoutInit?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest=onClose,title={Text("Secure checkout")},text={
+        Column(verticalArrangement=Arrangement.spacedBy(9.dp)) {
+            Text(product.title,fontWeight=FontWeight.Bold)
+            Text("Total: ₦${"%,.2f".format(product.priceCents/100.0)}",color=Blue,fontWeight=FontWeight.Bold)
+            OutlinedTextField(affiliate,{affiliate=it},label={Text("Affiliate code (optional)")},singleLine=true,modifier=Modifier.fillMaxWidth())
+            if(checkout==null) {
+                Text("Continue to Flutterwave to complete your payment. Kavora will only add this purchase to your Library after the server verifies it.",fontSize=12.sp,color=Muted)
+            } else {
+                Text("Reference: ${checkout!!.txRef}",fontSize=11.sp)
+                Text("After payment, return here and enter the Flutterwave transaction ID from the payment confirmation.",fontSize=12.sp,color=Muted)
+                OutlinedTextField(transactionId,{transactionId=it},label={Text("Flutterwave transaction ID")},singleLine=true,modifier=Modifier.fillMaxWidth())
+            }
+            if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error,fontSize=12.sp)
+        }
+    },confirmButton={
+        if(checkout==null) Button(enabled=!busy,onClick={
+            scope.launch {
+                busy=true;error=""
+                try {
+                    val c=repo.initializeCheckout(product,buyerName,buyerEmail,affiliate)
+                    if(c.mode!="live" || c.checkoutUrl.isNullOrBlank()) error="Live Flutterwave checkout is not available. Ask the app administrator to configure the payment backend."
+                    else {
+                        checkout=c
+                        context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(c.checkoutUrl)))
+                    }
+                } catch(e:Exception){error=e.message?:"Could not start checkout"}
+                busy=false
+            }
+        }) { Text(if(busy) "Starting…" else "Continue to payment") }
+        else Button(enabled=!busy && transactionId.isNotBlank(),onClick={
+            scope.launch {
+                busy=true;error=""
+                try {
+                    val verifiedId=repo.verifyCheckout(checkout!!.txRef,transactionId,product)
+                    repo.finalizePurchase(product,checkout!!.txRef,verifiedId,affiliate)
+                    onMessage("Payment verified. ${product.title} is now in your Library.")
+                    onClose()
+                } catch(e:Exception){error=e.message?:"Could not verify payment"}
+                busy=false
+            }
+        }) { Text(if(busy) "Verifying…" else "Verify & complete purchase") }
+    },dismissButton={TextButton(onClick=onClose){Text("Close")}})
+}
+
+@Composable
+fun AffiliateScreen(repo:KavoraRepository,uid:String,displayName:String,onMessage:(String)->Unit) {
+    val context=LocalContext.current
+    val scope=rememberCoroutineScope()
+    var links by remember { mutableStateOf(emptyList<AffiliateLink>()) }
+    var eligible by remember { mutableStateOf(emptyList<Product>()) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    suspend fun load() {
+        busy=true
+        try { links=repo.listAffiliateLinks(uid); eligible=repo.eligibleAffiliateProducts(uid) }
+        catch(e:Exception){error=e.message?:"Could not load affiliate data"}
+        busy=false
+    }
+    LaunchedEffect(uid) { load() }
+    Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        Text("Affiliate Hub",fontSize=25.sp,fontWeight=FontWeight.Bold)
+        Text("Promote eligible creators' products. Commissions are credited only after payment verification.",color=Muted,fontSize=12.sp)
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            MetricCard("Clicks",links.sumOf{it.clicks}.toString(),Modifier.weight(1f))
+            MetricCard("Sales",links.sumOf{it.conversions}.toString(),Modifier.weight(1f))
+            MetricCard("Earned","₦${"%,.0f".format(links.sumOf{it.earnedCents}/100.0)}",Modifier.weight(1f))
+        }
+        Text("Your referral links",fontWeight=FontWeight.Bold,fontSize=18.sp)
+        if(links.isEmpty()) Text("You have not generated a link yet.",color=Muted)
+        links.forEach { l ->
+            Card {
+                Column(Modifier.fillMaxWidth().padding(13.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                    Text(l.productTitle,fontWeight=FontWeight.Bold)
+                    Text("${l.code} · ${l.commissionBps/100}% · ${l.clicks} clicks · ${l.conversions} sales",fontSize=11.sp,color=Muted)
+                    Text("Earned: ₦${"%,.2f".format(l.earnedCents/100.0)}",color=Blue,fontWeight=FontWeight.SemiBold)
+                    OutlinedButton(onClick={
+                        val url="https://kavora.ai.studio/?product=${Uri.encode(l.productSlug)}&ref=${Uri.encode(l.code)}"
+                        val clip=android.content.ClipData.newPlainText("Kavora referral link",url)
+                        (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(clip)
+                        Toast.makeText(context,"Referral link copied",Toast.LENGTH_SHORT).show()
+                    }) { Icon(Icons.Default.ContentCopy,null); Spacer(Modifier.width(6.dp)); Text("Copy referral link") }
+                }
+            }
+        }
+        Text("Open for promotion",fontWeight=FontWeight.Bold,fontSize=18.sp)
+        if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(eligible.isEmpty()) Text("No eligible products are available yet.",color=Muted)
+        eligible.forEach { p ->
+            Card {
+                Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(p.title,fontWeight=FontWeight.SemiBold)
+                        Text("Commission: ${p.affiliateCommissionBps/100}% · ₦${"%,.2f".format(p.priceCents/100.0)}",fontSize=11.sp,color=Muted)
+                    }
+                    Button(enabled=!busy,onClick={
+                        scope.launch {
+                            try { repo.createAffiliateLink(uid,displayName,p); load(); onMessage("Affiliate link generated.") }
+                            catch(e:Exception){error=e.message?:"Could not create affiliate link"}
+                        }
+                    }) { Text(if(links.any{it.productId==p.id}) "Ready" else "Generate") }
+                }
+            }
+        }
+        if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error,fontSize=12.sp)
+    }
+}
+
+@Composable
+fun LibraryScreen(repo:KavoraRepository,uid:String,onMessage:(String)->Unit) {
+    val context=LocalContext.current
+    var orders by remember { mutableStateOf(emptyList<PurchaseOrder>()) }
+    var error by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(true) }
+    LaunchedEffect(uid) {
+        try { orders=repo.listLibrary(uid) } catch(e:Exception){error=e.message?:"Could not load purchases"}
+        loading=false
+    }
+    Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        Text("Purchased Library",fontSize=25.sp,fontWeight=FontWeight.Bold)
+        Text("Your verified digital purchases and available downloads.",color=Muted,fontSize=12.sp)
+        if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(!loading && orders.isEmpty()) Text("Your paid products will appear here after checkout.",color=Muted)
+        orders.forEach { order ->
+            Card {
+                Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                    Text(order.productTitle,fontWeight=FontWeight.Bold)
+                    Text("Paid · ${order.currency} ${"%.2f".format(order.amountCents/100.0)}",fontSize=12.sp,color=Muted)
+                    if(!order.fileDownloadUrl.isNullOrBlank()) Button(onClick={
+                        val url=if(order.fileDownloadUrl.startsWith("http")) order.fileDownloadUrl else "https://kavora.ai.studio${order.fileDownloadUrl}"
+                        context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))
+                        kotlinx.coroutines.MainScope().launch { runCatching { repo.incrementDownload(order.id) } }
+                    }) { Icon(Icons.Default.Download,null); Spacer(Modifier.width(6.dp)); Text("Download ${order.fileName.ifBlank{"product"}}") }
+                    else Text("Download link is not available for this purchase yet.",fontSize=11.sp,color=Muted)
+                }
+            }
+        }
+        if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error,fontSize=12.sp)
+    }
+}
+
+@Composable
+fun MetricCard(label:String,value:String,modifier:Modifier=Modifier) {
+    Card(modifier=modifier) { Column(Modifier.padding(11.dp)) {
+        Text(label,fontSize=10.sp,color=Muted); Text(value,fontWeight=FontWeight.Bold,fontSize=18.sp)
+    } }
 }
 
 @Composable
@@ -164,7 +334,7 @@ fun NewProductDialog(onClose:()->Unit,onCreate:(String,String,String,Long)->Unit
             Box { OutlinedButton(onClick={expanded=true}){Text(category)}; DropdownMenu(expanded,{expanded=false}) {
                 listOf("Design","E-Books","Courses","Audio","Templates","Software").forEach { DropdownMenuItem(text={Text(it)},onClick={category=it;expanded=false}) }
             } }
-            Text("This build publishes product details. Secure file upload must be connected before selling downloads.",fontSize=10.sp,color=Muted)
+            Text("Upload and attach the protected product file before enabling customer downloads.",fontSize=10.sp,color=Muted)
         }
     },confirmButton={Button(onClick={onCreate(title,description,category,price.toLongOrNull()?:0)},enabled=title.isNotBlank()&&description.isNotBlank()&&(price.toLongOrNull()?:0)>0){Text("Publish")}},
         dismissButton={TextButton(onClick=onClose){Text("Cancel")}})
