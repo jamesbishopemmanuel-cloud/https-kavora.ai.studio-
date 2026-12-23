@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -83,9 +84,9 @@ fun KavoraNativeApp(repo:KavoraRepository) {
                         Text("Your products: ${mine.size}   ·   Marketplace: ${products.size}",fontWeight=FontWeight.SemiBold)
                         Spacer(Modifier.height(12.dp))
                         Text("Popular products",fontWeight=FontWeight.Bold,fontSize=18.sp)
-                        ProductList(products.take(4),showBuy=true,onBuy={selectedProduct=it})
+                        ProductList(products.filter { it.sellerUid != user!!.uid }.take(4),showBuy=true,onBuy={selectedProduct=it})
                     }
-                    "Market" -> { Text("Discover",fontSize=25.sp,fontWeight=FontWeight.Bold); Text("Digital products from Kavora creators.",color=Muted); ProductList(products,showBuy=true,onBuy={selectedProduct=it}) }
+                    "Market" -> { Text("Discover",fontSize=25.sp,fontWeight=FontWeight.Bold); Text("Digital products from Kavora creators.",color=Muted); ProductList(products.filter { it.sellerUid != user!!.uid },showBuy=true,onBuy={selectedProduct=it}) }
                     "Studio" -> {
                         var show by remember { mutableStateOf(false) }
                         Row(verticalAlignment=Alignment.CenterVertically) { Text("Creator Studio",Modifier.weight(1f),fontSize=24.sp,fontWeight=FontWeight.Bold); Button(onClick={show=true}){Text("Add product")} }
@@ -156,7 +157,7 @@ fun ProductList(items:List<Product>,showBuy:Boolean=false,onBuy:(Product)->Unit=
                         Text("${p.category} · ${p.sellerStoreName}",fontSize=11.sp,color=Muted)
                         Text("₦${"%,.2f".format(p.priceCents/100.0)}",color=Blue,fontWeight=FontWeight.Bold)
                     }
-                    if(showBuy && p.sellerUid!=KavoraRepository().auth.currentUser?.uid) {
+                    if(showBuy) {
                         Button(onClick={onBuy(p)},contentPadding=PaddingValues(horizontal=12.dp)){Text("Buy")}
                     }
                 }
