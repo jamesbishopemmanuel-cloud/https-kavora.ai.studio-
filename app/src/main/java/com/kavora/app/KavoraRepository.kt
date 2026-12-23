@@ -104,6 +104,7 @@ class KavoraRepository {
 
     suspend fun initializeCheckout(product:Product,buyerName:String,buyerEmail:String,affiliateCode:String):CheckoutInit {
         require(product.priceCents>=100) { "This product has an invalid price." }
+        if(affiliateCode.isNotBlank()) runCatching { recordAffiliateClick(affiliateCode) }
         val response=api("POST","/api/payments/initialize",mapOf(
             "productId" to product.id,"productTitle" to product.title,
             "amountCents" to product.priceCents,"currency" to product.currency,
