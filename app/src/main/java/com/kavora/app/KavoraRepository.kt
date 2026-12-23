@@ -154,7 +154,7 @@ class KavoraRepository {
             "affiliateCode" to affiliateCode.trim().uppercase(),"paymentMethod" to "card,banktransfer"
         ))
         val d=gson.fromJson(response,Map::class.java)
-        CheckoutInit(d["mode"] as? String ?: "live",d["txRef"] as? String ?: error("Missing transaction reference."),
+        return CheckoutInit(d["mode"] as? String ?: "live",d["txRef"] as? String ?: error("Missing transaction reference."),
             d["checkoutUrl"] as? String)
     }
 
