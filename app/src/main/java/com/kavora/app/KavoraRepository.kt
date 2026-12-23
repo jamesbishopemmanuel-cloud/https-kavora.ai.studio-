@@ -15,6 +15,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.security.SecureRandom
 
+data class MobileAppConfig(
+    val appName:String="Kavora", val tagline:String="Your digital storefront",
+    val announcement:String="", val showMarket:Boolean=true, val showStudio:Boolean=true,
+    val showWallet:Boolean=true, val showAffiliates:Boolean=true, val showLibrary:Boolean=true,
+    val maintenanceMode:Boolean=false, val websiteUrl:String="https://kavora.ai.studio",
+    val supportUrl:String="https://kavora.ai.studio"
+)
+
 data class Product(
     val id:String, val title:String, val category:String, val priceCents:Long,
     val coverImageUrl:String, val sellerStoreName:String,
@@ -42,6 +50,38 @@ class KavoraRepository {
     private val http = OkHttpClient()
     private val gson = Gson()
     private val apiBase = "https://kavora.ai.studio"
+
+    // Shared live configuration: edit appConfig/mobile in the same Firestore database
+    // used by the Kavora website. Changes are pushed to installed apps in real time.
+    fun observeMobileConfig(onChange:(MobileAppConfig)->Unit): com.google.firebase.firestore.ListenerRegistration =
+        db.collection("appConfig").document("mobile").addSnapshotListener { snapshot, _ ->
+            val d=snapshot?.data.orEmpty()
+            onChange(MobileAppConfig(
+                appName=d["appName"] as? String ?: "Kavora",
+                tagline=d["tagline"] as? String ?: "Your digital storefront",
+                announcement=d["announcement"] as? String ?: "",
+                showMarket=d["showMarket"] as? Boolean ?: true,
+                showStudio=d["showStudio"] as? Boolean ?: true,
+                showWallet=d["showWallet"] as? Boolean ?: true,
+                showAffiliates=d["showAffiliates"] as? Boolean ?: true,
+                showLibrary=d["showLibrary"] as? Boolean ?: true,
+                maintenanceMode=d["maintenanceMode"] as? Boolean ?: false,
+                websiteUrl=d["websiteUrl"] as? String ?: "https://kavora.ai.studio",
+                supportUrl=d["supportUrl"] as? String ?: "https://kavora.ai.studio"
+            ))
+        }
+
+    fun observeProducts(onChange:(List<Product>)->Unit): com.google.firebase.firestore.ListenerRegistration =
+        db.collection("products").whereEqualTo("isPublished",true).limit(100)
+            .addSnapshotListener { snapshot, _ ->
+                if(snapshot != null) onChange(snapshot.documents.map { mapProduct(it.id,it.data.orEmpty()) })
+            }
+
+    fun observeMyProducts(uid:String,onChange:(List<Product>)->Unit): com.google.firebase.firestore.ListenerRegistration =
+        db.collection("products").whereEqualTo("sellerUid",uid).limit(100)
+            .addSnapshotListener { snapshot, _ ->
+                if(snapshot != null) onChange(snapshot.documents.map { mapProduct(it.id,it.data.orEmpty()) })
+            }
 
     suspend fun signIn(email:String,password:String):FirebaseUser =
         auth.signInWithEmailAndPassword(email.trim(),password).await().user ?: error("No user returned.")
